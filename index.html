@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>City Simulator: Tokatçı</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Black+Ops+One&display=swap');
+        
+        body { margin: 0; overflow: hidden; background: #000; touch-action: none; font-family: sans-serif; }
+        
+        /* PARA GÖSTERGESİ */
+        #money-ui { 
+            position: absolute; top: 20px; right: 20px; 
+            font-family: 'Black Ops One', system-ui; 
+            color: #ffca28; font-size: 28px; 
+            text-shadow: 3px 3px #000; z-index: 20;
+        }
+
+        #hud { position: absolute; inset: 0; z-index: 10; pointer-events: none; }
+        #hud * { pointer-events: auto; }
+        
+        /* JOYSTICK */
+        #joy-zone { position: absolute; bottom: 40px; left: 40px; width: 110px; height: 110px; background: rgba(255,255,255,0.1); border-radius: 50%; border: 2px solid #fff; }
+        #joy-stick { position: absolute; top: 50%; left: 50%; width: 45px; height: 45px; background: #fff; border-radius: 50%; transform: translate(-50%, -50%); }
+        
+        /* ZIPLAMA */
+        #jump-btn { position: absolute; bottom: 150px; right: 40px; width: 70px; height: 70px; background: rgba(255,255,255,0.2); border: 2px solid #fff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 30px; color: #fff; }
+
+        /* TOKAT BUTONU */
+        #slap-btn { position: absolute; bottom: 40px; right: 40px; width: 100px; height: 100px; background: #ff5252; border: 4px solid white; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 45px; box-shadow: 0 0 20px rgba(255,82,82,0.5); }
+        
+        /* TOKAT EFEKTİ */
+        #slap-fx { 
+            position: absolute; top: 50%; left: 60%; 
+            font-size: 80px; transform: translate(-50%, -50%) rotate(20deg); 
+            display: none; pointer-events: none; z-index: 15;
+        }
+
+        #loading { position: fixed; inset: 0; background: #000; color: #fff; display: flex; align-items: center; justify-content: center; z-index: 100; }
+    </style>
+</head>
+<body>
+
+<div id="money-ui">$ 0</div>
+<div id="slap-fx">🖐️💥</div>
+<div id="loading">Şehir Yükleniyor (map.usdz)...</div>
+
+<div id="hud">
+    <div id="joy-zone"><div id="joy-stick"></div></div>
+    <div id="jump-btn" ontouchstart="jump()">⬆️</div>
+    <div id="slap-btn" ontouchstart="slap()">🖐️</div>
+</div>
+
+<script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+    }
+</script>
+
+<script type="module">
+    import * as THREE from 'three';
+    import { USDZLoader } from 'three/addons/loaders/USDZLoader.js';
+
+    let scene, camera, renderer, clock;
+    let moveDir = { x: 0, z: 0 }, look = { yaw: 0, pitch: 0 };
+    let velocityY = 0, canJump = true;
+    let money = 0;
+
+    init();
+
+    function init() {
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB);
+        clock = new THREE.Clock();
+
+        camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 2000);
+        camera.position.set(0, 1.7, 0); // İnsan boyu yüksekliği
+
+        renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        scene.add(new THREE.AmbientLight(0xffffff, 1.5));
+
+        // USDZ HARİTA YÜKLEME
+        const loader = new USDZLoader();
+        loader.load('map.usdz', (usdz) => {
+            scene.add(usdz);
+            document.getElementById('loading').style.display = 'none';
+        }, undefined, (err) => {
+            console.error("Yükleme hatası:", err);
+            document.getElementById('loading').innerText = "Hata: map.usdz yüklenemedi!";
+        });
+
+        setupControls();
+        animate();
+    }
+
+    function setupControls() {
+        const zone = document.getElementById('joy-zone'), stick = document.getElementById('joy-stick');
+        
+        zone.addEventListener('touchmove', (e) => {
+            const r = zone.getBoundingClientRect();
+            const dx = e.touches[0].clientX - (r.left + 55), dy = e.touches[0].clientY - (r.top + 55);
+            const angle = Math.atan2(dy, dx), dist = Math.min(Math.sqrt(dx*dx+dy*dy), 40);
+            moveDir.x = Math.cos(angle) * (dist/40);
+            moveDir.z = Math.sin(angle) * (dist/40);
+            stick.style.transform = `translate(calc(-50% + ${Math.cos(angle)*dist}px), calc(-50% + ${Math.sin(angle)*dist}px))`;
+        });
+
+        zone.addEventListener('touchend', () => { moveDir = {x:0, z:0}; stick.style.transform='translate(-50%,-50%)'; });
+
+        // Bakış Kontrolü (Ekranın sağı)
+        let lx, ly;
+        window.addEventListener('touchmove', e => {
+            if(e.touches[0].clientX > window.innerWidth/2) {
+                if(lx) {
+                    look.yaw -= (e.touches[0].clientX - lx) * 0.005;
+                    look.pitch = Math.max(-1.2, Math.min(1.2, look.pitch - (e.touches[0].clientY - ly) * 0.005));
+                }
+                lx = e.touches[0].clientX; ly = e.touches[0].clientY;
+            }
+        });
+        window.addEventListener('touchend', () => { lx = 0; ly = 0; });
+    }
+
+    // TOKAT MEKANİĞİ
+    window.slap = () => {
+        const fx = document.getElementById('slap-fx');
+        fx.style.display = 'block';
+        money += 10;
+        document.getElementById('money-ui').innerText = "$ " + money;
+        
+        // Tokat sesi yerine ekran sallanması veya ikonun gitmesi
+        setTimeout(() => fx.style.display = 'none', 200);
+    }
+
+    // ZIPLAMA
+    window.jump = () => {
+        if(canJump) { velocityY = 0.15; canJump = false; }
+    }
+
+    function animate() {
+        requestAnimationFrame(animate);
+        const delta = clock.getDelta();
+
+        // Kamera Dönüşü
+        camera.rotation.set(look.pitch, look.yaw, 0, 'YXZ');
+
+        // Hareket (FPS tarzı)
+        const forward = new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion); forward.y = 0; forward.normalize();
+        const right = new THREE.Vector3().crossVectors(camera.up, forward).negate();
+
+        camera.position.addScaledVector(forward, -moveDir.z * 0.15);
+        camera.position.addScaledVector(right, moveDir.x * 0.15);
+
+        // Yerçekimi ve Zıplama
+        camera.position.y += velocityY;
+        if(camera.position.y > 1.7) {
+            velocityY -= 0.008; // Yerçekimi
+        } else {
+            camera.position.y = 1.7;
+            velocityY = 0;
+            canJump = true;
+        }
+
+        renderer.render(scene, camera);
+    }
+</script>
+</body>
+</html>
